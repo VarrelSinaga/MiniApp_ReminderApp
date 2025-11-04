@@ -1,12 +1,15 @@
 package com.example.miniapp_reminderapp // PASTIKAN INI NAMA PAKET ANDA
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.TimePickerDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -22,13 +25,13 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-// Impor binding yang benar
 import com.example.miniapp_reminderapp.databinding.ActivityMainBinding
 import com.example.miniapp_reminderapp.databinding.DialogAddReminderBinding // BARU
 import com.example.miniapp_reminderapp.databinding.DialogEditReminderBinding
 import com.example.miniapp_reminderapp.databinding.DialogReminderOptionsBinding
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -46,7 +49,7 @@ class MainActivity : AppCompatActivity() {
     private var addDialogCalendar: Calendar = Calendar.getInstance()
     private var isAddTimeSet = false // Flag untuk cek apa waktu sudah diatur
 
-    // ... (requestPermissionLauncher tidak berubah) ...
+    // Launcher permission
     private val requestPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted: Boolean ->
             if (isGranted) {
@@ -61,21 +64,17 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        // BARU: Set Toolbar
-        setSupportActionBar(binding.toolbar)
-        supportActionBar?.title = "My Reminder"
-
         askNotificationPermission()
         createNotificationChannel()
 
         setupRecyclerView()
         setupClickListeners()
 
-        // BARU: Cek status daftar kosong saat pertama dibuka
+        // Cek status daftar kosong saat pertama dibuka
         checkListEmpty()
     }
 
-    // BARU: Fungsi untuk cek daftar kosong dan tampilkan pesan
+    // cek list kosong
     private fun checkListEmpty() {
         if (reminderList.isEmpty()) {
             binding.rvReminders.visibility = View.GONE
@@ -95,7 +94,7 @@ class MainActivity : AppCompatActivity() {
             adapter = reminderAdapter
         }
 
-        // ... (ItemTouchHelper untuk swipe-to-delete tidak berubah) ...
+        // ItemTouchHelper untuk swipe-to-delete
         val itemTouchHelperCallback = object : ItemTouchHelper.SimpleCallback(
             0, ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT
         ) {
@@ -108,7 +107,6 @@ class MainActivity : AppCompatActivity() {
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
                 val position = viewHolder.adapterPosition
                 val reminder = reminderList[position]
-
                 deleteReminder(reminder, position)
                 Toast.makeText(this@MainActivity, "Reminder dihapus", Toast.LENGTH_SHORT).show()
             }
@@ -116,90 +114,105 @@ class MainActivity : AppCompatActivity() {
         ItemTouchHelper(itemTouchHelperCallback).attachToRecyclerView(binding.rvReminders)
     }
 
-    // MODIFIKASI: Listener sekarang hanya untuk FAB
     private fun setupClickListeners() {
         binding.fabAddReminder.setOnClickListener {
             showAddDialog()
         }
     }
 
-    // BARU: Fungsi untuk dialog "Tambah"
+    // DIALOG tambah reminder — diperbaiki agar memanggil createNewReminder()
     private fun showAddDialog() {
-        // Inflate layout kustom
         val dialogBinding = DialogAddReminderBinding.inflate(layoutInflater)
         val dialogView = dialogBinding.root
 
         // Reset kalender tambah & flag
         addDialogCalendar = Calendar.getInstance()
         isAddTimeSet = false
+        dialogBinding.tvSelectedAddTime.text = "" // kosongkan
 
         // Set listener untuk tombol "Atur Waktu" di dalam dialog
         dialogBinding.btnAddSetTime.setOnClickListener {
             showDateTimePicker(addDialogCalendar) {
-                // Update TextView di dalam dialog tambah
                 updateSelectedTimeText(dialogBinding.tvSelectedAddTime, addDialogCalendar)
                 isAddTimeSet = true // Tandai bahwa waktu sudah diatur
             }
         }
 
-        // Buat dialog
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Buat Reminder Baru")
             .setView(dialogView)
-            .setPositiveButton("Tambah", null) // Set null dulu agar bisa divalidasi
+            .setPositiveButton("Tambah", null) // kita override setelah show()
             .setNegativeButton("Batal", null)
             .create()
-            .apply {
-                // Ambil tombol positif dan override listener-nya untuk validasi
-                setOnShowListener {
-                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val message = dialogBinding.etAddMessage.text.toString()
-                        val scheduledTime = addDialogCalendar.timeInMillis
 
-                        // Validasi
-                        if (message.isBlank()) {
-                            Toast.makeText(this@MainActivity, "Pesan tidak boleh kosong", Toast.LENGTH_SHORT).show()
-                            return@setOnClickListener
-                        }
-                        if (!isAddTimeSet) {
-                            Toast.makeText(this@MainActivity, "Waktu harus diatur", Toast.LENGTH_SHORT).show()
-                            return@setOnClickListener
-                        }
-                        if (scheduledTime <= System.currentTimeMillis()) {
-                            Toast.makeText(this@MainActivity, "Waktu yang dipilih harus di masa depan", Toast.LENGTH_SHORT).show()
-                            return@setOnClickListener
-                        }
+        dialog.setOnShowListener {
+            val positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            positiveButton.setOnClickListener {
+                val message = dialogBinding.etAddMessage.text.toString()
+                val scheduledTime = addDialogCalendar.timeInMillis
 
-                        // Jika lolos validasi, panggil fungsi add
-                        createNewReminder(message, scheduledTime)
-                        dismiss() // Tutup dialog
-                    }
+                // Validasi
+                if (message.isBlank()) {
+                    Toast.makeText(this@MainActivity, "Pesan tidak boleh kosong", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
                 }
-                show()
+                if (!isAddTimeSet) {
+                    Toast.makeText(this@MainActivity, "Waktu harus diatur", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                if (scheduledTime <= System.currentTimeMillis()) {
+                    Toast.makeText(this@MainActivity, "Waktu yang dipilih harus di masa depan", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+
+                // Semua valid -> buat reminder
+                createNewReminder(message, scheduledTime)
+
+                // Tutup dialog
+                dialog.dismiss()
             }
+        }
+
+        dialog.show()
     }
 
-    // BARU: Logika inti untuk menambah (dipisah dari UI)
     private fun createNewReminder(message: String, scheduledTime: Long) {
         val currentTime = System.currentTimeMillis()
-        val delay = scheduledTime - currentTime
+        val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
 
-        // Jadwalkan Worker
-        val workId = scheduleReminderWorker(delay, message)
+        if (scheduledTime <= currentTime) {
+            Toast.makeText(this, "Waktu yang dipilih harus di masa depan", Toast.LENGTH_SHORT).show()
+            return
+        }
 
-        // Tambahkan ke list UI
-        val newReminder = Reminder(workId.toString(), message, scheduledTime)
+        // Buat reminder baru dan tambahkan ke list
+        val newReminder = Reminder(UUID.randomUUID().toString(), message, scheduledTime)
         reminderList.add(newReminder)
         reminderAdapter.notifyItemInserted(reminderList.size - 1)
-
-        // Cek status daftar (agar pesan "kosong" hilang)
         checkListEmpty()
 
-        Toast.makeText(this, "Pengingat berhasil dibuat!", Toast.LENGTH_SHORT).show()
+        // Notifikasi sederhana di UI
+        Toast.makeText(
+            this,
+            "Reminder untuk jam ${sdf.format(Date(scheduledTime))} berhasil ditambahkan!",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
+    private fun scheduleReminderWorker(delay: Long, message: String) {
+        val data = Data.Builder()
+            .putString(ReminderWorker.KEY_MESSAGE, message)
+            .build()
 
-    // ... (Fungsi showDateTimePicker dan updateSelectedTimeText tidak berubah) ...
+        val workRequest = OneTimeWorkRequestBuilder<ReminderWorker>()
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .setInputData(data)
+            .build()
+
+        WorkManager.getInstance(this).enqueue(workRequest)
+    }
+
+    // Date & Time picker (dipakai juga di edit dialog)
     private fun showDateTimePicker(calendar: Calendar, onTimeSet: () -> Unit) {
         val currentDate = Calendar.getInstance()
         DatePickerDialog(
@@ -215,7 +228,6 @@ class MainActivity : AppCompatActivity() {
                         calendar.set(Calendar.HOUR_OF_DAY, hourOfDay)
                         calendar.set(Calendar.MINUTE, minute)
                         calendar.set(Calendar.SECOND, 0)
-
                         onTimeSet()
                     },
                     currentDate.get(Calendar.HOUR_OF_DAY),
@@ -234,7 +246,7 @@ class MainActivity : AppCompatActivity() {
         textView.text = "$prefix${sdf.format(calendar.time)}"
     }
 
-    // ... (Fungsi showOptionsDialog dan showEditDialog tidak berubah) ...
+    // Dialog opsi (edit / delete)
     private fun showOptionsDialog(reminder: Reminder, position: Int) {
         val dialogBinding = DialogReminderOptionsBinding.inflate(layoutInflater)
         val dialogView = dialogBinding.root
@@ -279,14 +291,12 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Update") { _, _ ->
                 val newMessage = dialogBinding.etEditMessage.text.toString()
                 val newScheduledTime = editDialogCalendar.timeInMillis
-
                 updateReminder(reminder, position, newMessage, newScheduledTime)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    // ... (Fungsi updateReminder tidak berubah) ...
     private fun updateReminder(
         oldReminder: Reminder,
         position: Int,
@@ -304,20 +314,28 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val delay = newScheduledTime - currentTime
-        WorkManager.getInstance(this).cancelWorkById(UUID.fromString(oldReminder.id))
-        val newWorkId = scheduleReminderWorker(delay, newMessage)
-        val updatedReminder = Reminder(newWorkId.toString(), newMessage, newScheduledTime)
+        // Jika kamu pernah menggunakan WorkManager untuk scheduling, batalkan lama di sini
+        try {
+            WorkManager.getInstance(this).cancelAllWorkByTag(oldReminder.id)
+        } catch (e: Exception) {
+            // ignore kalau tidak ada
+        }
+
+        // Update UI
+        val updatedReminder = Reminder(UUID.randomUUID().toString(), newMessage, newScheduledTime)
         reminderList[position] = updatedReminder
         reminderAdapter.notifyItemChanged(position)
 
         Toast.makeText(this, "Reminder berhasil di-update!", Toast.LENGTH_SHORT).show()
     }
 
-
-    // MODIFIKASI: Panggil checkListEmpty() setelah menghapus
+    // Hapus reminder
     private fun deleteReminder(reminder: Reminder, position: Int) {
-        WorkManager.getInstance(this).cancelWorkById(UUID.fromString(reminder.id))
+        try {
+            WorkManager.getInstance(this).cancelAllWorkByTag(reminder.id)
+        } catch (e: Exception) {
+            // ignore
+        }
 
         if (position >= 0 && position < reminderList.size) {
             reminderList.removeAt(position)
@@ -334,27 +352,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Cek status daftar (agar pesan "kosong" muncul jika perlu)
         checkListEmpty()
     }
 
-    // ... (Fungsi scheduleReminderWorker tidak berubah) ...
-    private fun scheduleReminderWorker(delay: Long, message: String): UUID {
-        val workId = UUID.randomUUID()
-        val workData = Data.Builder()
-            .putString(ReminderWorker.KEY_MESSAGE, message)
-            .build()
-        val workRequest = OneTimeWorkRequestBuilder<ReminderWorker>()
-            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
-            .setInputData(workData)
-            .setId(workId)
-            .build()
-        WorkManager.getInstance(this).enqueue(workRequest)
-        return workId
-    }
-
-
-    // ... (Fungsi askNotificationPermission dan createNotificationChannel tidak berubah) ...
+    // permission request
     private fun askNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
@@ -367,6 +368,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // create channel
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val name = "Channel Pengingat"
