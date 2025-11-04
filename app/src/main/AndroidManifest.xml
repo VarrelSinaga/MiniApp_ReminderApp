@@ -16,7 +16,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MiniApp_ReminderApp">
         <service
-            android:name=".NotificationService"
+            android:name=".ReminderService"
             android:enabled="true"
             android:exported="true"
             android:foregroundServiceType="dataSync" />
