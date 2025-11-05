@@ -36,7 +36,7 @@ class ReminderService : Service() {
 
         // Buat notifikasi
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Pengingat")
+            .setContentTitle("Reminder App")
             .setContentText(message)
             .setSmallIcon(R.drawable.ic_launcher_foreground) // Ganti dengan ikon Anda
             .setContentIntent(pendingIntent)
